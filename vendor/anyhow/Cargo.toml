@@ -1,0 +1,10 @@
+[package]
+name = "anyhow"
+version = "1.0.104"
+edition = "2021"
+license = "MIT"
+description = "Offline-compatible subset of anyhow used by Lumen-x"
+
+[lib]
+path = "src/lib.rs"
+

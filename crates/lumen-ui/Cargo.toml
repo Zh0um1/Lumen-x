@@ -1,0 +1,11 @@
+[package]
+name = "lumen-ui"
+version.workspace = true
+edition.workspace = true
+license = "MIT"
+description = "GPUI-ready view models and design tokens for Lumen-x"
+
+[dependencies]
+lumen-app = { path = "../lumen-app" }
+lumen-core = { path = "../lumen-core" }
+serde.workspace = true

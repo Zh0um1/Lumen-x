@@ -1,0 +1,10 @@
+[package]
+name = "quick-xml"
+version = "0.42.0"
+edition = "2021"
+license = "MIT"
+description = "Offline-compatible namespace-aware XML pull parser subset for Lumen-x"
+
+[lib]
+path = "src/lib.rs"
+

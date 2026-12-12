@@ -1,0 +1,8 @@
+[package]
+name = "lumen-platform"
+version.workspace = true
+edition.workspace = true
+license = "MIT"
+description = "Platform service traits and native adapters for Lumen-x"
+
+[dependencies]

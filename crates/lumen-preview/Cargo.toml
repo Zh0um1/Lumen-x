@@ -1,0 +1,14 @@
+[package]
+name = "lumen-preview"
+version.workspace = true
+edition.workspace = true
+license = "MIT"
+description = "Linear Markdown AST/HTML, strict offline HTML/CSP sanitizer, CSV/TSV, DOCX, and XLSX preview core for Lumen"
+
+[dependencies]
+anyhow.workspace = true
+flate2.workspace = true
+quick-xml = "0.42"
+serde.workspace = true
+serde_json.workspace = true
+zip = { version = "9.8", default-features = false }

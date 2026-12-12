@@ -1,0 +1,12 @@
+[package]
+name = "lumen-x"
+version.workspace = true
+edition.workspace = true
+license = "MIT"
+description = "Lumen-x launcher entry point"
+
+[dependencies]
+lumen-app = { path = "../../crates/lumen-app" }
+lumen-core = { path = "../../crates/lumen-core" }
+lumen-platform = { path = "../../crates/lumen-platform" }
+lumen-ui = { path = "../../crates/lumen-ui" }
