@@ -1,0 +1,233 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag (e.g. v0.1.0)'
+        required: true
+        type: string
+      release_notes:
+        description: 'Optional release summary line'
+        required: false
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  meta:
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.meta.outputs.tag }}
+      version: ${{ steps.meta.outputs.version }}
+      prerelease: ${{ steps.meta.outputs.prerelease }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Resolve release metadata
+        id: meta
+        shell: bash
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          TAG="${INPUT_TAG:-${GITHUB_REF_NAME}}"
+          if [ -z "$TAG" ] || [ "$TAG" = "main" ]; then
+            echo "::error::A release tag such as v0.1.0 is required."
+            exit 1
+          fi
+          VERSION="${TAG#v}"
+          MANIFEST_VERSION="$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)"
+          if [ -n "$MANIFEST_VERSION" ] && [ "$VERSION" != "$MANIFEST_VERSION" ]; then
+            echo "::error::Tag $TAG does not match workspace version $MANIFEST_VERSION in Cargo.toml."
+            exit 1
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          if [[ "$VERSION" == *-* ]]; then
+            echo "prerelease=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "prerelease=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  build-macos:
+    name: Build macOS arm64
+    needs: meta
+    runs-on: macos-15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: lumen-x-macos-release
+
+      - name: Verify formatting, lints, and tests
+        run: |
+          cargo fmt --all --check
+          cargo clippy --workspace --locked --all-targets -- -D warnings
+          cargo test --workspace --locked
+
+      - name: Build release binary
+        run: cargo build --workspace --locked --release
+
+      - name: Package macOS artifact
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION="${{ needs.meta.outputs.version }}"
+          mkdir -p dist/stage
+          cp target/release/lumen-x dist/stage/lumen-x
+          cp README.md dist/stage/README.md
+          tar -czf "dist/Lumen-x-${VERSION}-macos-arm64.tar.gz" -C dist/stage lumen-x README.md
+          ls -lh dist
+
+      - name: Upload macOS artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: macos-dist
+          path: dist
+          if-no-files-found: error
+          retention-days: 5
+
+  build-windows:
+    name: Build Windows x64
+    needs: meta
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: lumen-x-windows-release
+
+      - name: Verify formatting, lints, and tests
+        run: |
+          cargo fmt --all --check
+          cargo clippy --workspace --locked --all-targets -- -D warnings
+          cargo test --workspace --locked
+
+      - name: Build release binary
+        run: cargo build --workspace --locked --release
+
+      - name: Package Windows artifact
+        shell: pwsh
+        run: |
+          $version = "${{ needs.meta.outputs.version }}"
+          $stage = Join-Path $env:RUNNER_TEMP "lumen-x-stage"
+          Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue
+          New-Item -ItemType Directory -Force -Path $stage | Out-Null
+          Copy-Item "target/release/lumen-x.exe" (Join-Path $stage "lumen-x.exe")
+          Copy-Item "README.md" (Join-Path $stage "README.md")
+          New-Item -ItemType Directory -Force -Path "dist" | Out-Null
+          Compress-Archive -Path (Join-Path $stage "*") -DestinationPath "dist/Lumen-x-$version-windows-x64.zip" -Force
+          Get-ChildItem dist | Format-Table Name, Length
+
+      - name: Upload Windows artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-dist
+          path: dist
+          if-no-files-found: error
+          retention-days: 5
+
+  publish:
+    name: Publish GitHub release
+    needs: [meta, build-macos, build-windows]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download all release artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Generate and verify checksums
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd release-assets
+          : > SHA256SUMS.txt
+          for file in *; do
+            [ -f "$file" ] || continue
+            [ "$file" = "SHA256SUMS.txt" ] && continue
+            sha256sum "$file" >> SHA256SUMS.txt
+          done
+          sha256sum -c SHA256SUMS.txt
+          ls -lh
+
+      - name: Prepare release notes
+        shell: bash
+        env:
+          INPUT_NOTES: ${{ inputs.release_notes }}
+        run: |
+          set -euo pipefail
+          TAG="${{ needs.meta.outputs.tag }}"
+          VERSION="${{ needs.meta.outputs.version }}"
+          {
+            printf '### Lumen-x %s\n\n' "$TAG"
+            if [ -n "${INPUT_NOTES:-}" ]; then
+              printf '%s\n\n' "$INPUT_NOTES"
+            fi
+            printf 'Headless Rust release built natively on macOS arm64 and Windows x64 runners.\n\n'
+            printf '#### macOS\n'
+            printf -- '- `Lumen-x-%s-macos-arm64.tar.gz`\n' "$VERSION"
+            printf -- '- Apple Silicon, macOS 14+\n'
+            printf -- '- Unsigned community build: remove quarantine with `xattr -dr com.apple.quarantine <binary>` if needed.\n\n'
+            printf '#### Windows\n'
+            printf -- '- `Lumen-x-%s-windows-x64.zip`\n' "$VERSION"
+            printf -- '- Windows 10/11 x64\n'
+            printf -- '- Unsigned community build: SmartScreen may warn on first launch.\n\n'
+            printf 'The GPUI element adapter and native platform acceptance remain in progress; this binary exposes the headless launcher CLI.\n'
+          } > release-notes.md
+          cat release-notes.md
+
+      - name: Create or update GitHub release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.meta.outputs.tag }}
+          PRERELEASE: ${{ needs.meta.outputs.prerelease }}
+        run: |
+          set -euo pipefail
+          ARGS=()
+          if [ "$PRERELEASE" = "true" ]; then
+            ARGS+=(--prerelease)
+          fi
+          if gh release view "$TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$TAG" release-assets/* --clobber -R "$GITHUB_REPOSITORY"
+            gh release edit "$TAG" --title "Lumen-x $TAG" --notes-file release-notes.md "${ARGS[@]}" -R "$GITHUB_REPOSITORY"
+          else
+            gh release create "$TAG" release-assets/* \
+              --target "$GITHUB_SHA" \
+              --title "Lumen-x $TAG" \
+              --notes-file release-notes.md \
+              "${ARGS[@]}" \
+              -R "$GITHUB_REPOSITORY"
+          fi
