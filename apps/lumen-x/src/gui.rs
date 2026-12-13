@@ -65,8 +65,7 @@ pub fn run(state: AppState, index_root: Option<PathBuf>, smoke: bool) -> Result<
                 Ok(opened) => opened,
                 Err(error) => {
                     eprintln!("lumen-x: failed to open the launcher window: {error}");
-                    cx.quit();
-                    return;
+                    std::process::exit(1);
                 }
             };
             if smoke {
@@ -278,9 +277,20 @@ impl LumenView {
             if roots.len() == 1 { "" } else { "s" }
         ));
 
+        let index = self.index.clone();
         self._index_task = Some(cx.spawn(async move |this, cx| {
-            let (documents, stats) = cx
-                .background_spawn(async move { scan_roots(&roots, &options) })
+            let (stats, error) = cx
+                .background_spawn(async move {
+                    let (documents, stats) = scan_roots(&roots, &options);
+                    let mut target = index;
+                    (
+                        stats,
+                        target
+                            .upsert(documents)
+                            .err()
+                            .map(|error| error.to_string()),
+                    )
+                })
                 .await;
             let _ = this.update(cx, |view, cx| {
                 view.state.indexing.running = false;
@@ -296,8 +306,7 @@ impl LumenView {
                         ""
                     }
                 ));
-                let mut index = view.index.clone();
-                if let Err(error) = index.upsert(documents) {
+                if let Some(error) = error {
                     view.state.push_overlay(PanelOverlay::Error {
                         message: format!("Indexing failed: {error}"),
                         recoverable: true,
@@ -810,7 +819,7 @@ impl LumenView {
                             .compact()
                             .label(self.state.t("common.close"))
                             .on_click(cx.listener(|this, _, _, cx| {
-                                this.state.close_preview();
+                                this.close_preview();
                                 cx.notify();
                             })),
                     ),

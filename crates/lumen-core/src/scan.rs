@@ -9,6 +9,7 @@ pub struct ScanOptions {
     pub max_files: usize,
     pub max_depth: usize,
     pub max_body_bytes: u64,
+    pub max_total_body_bytes: u64,
     pub include_hidden: bool,
     pub follow_symlinks: bool,
 }
@@ -19,6 +20,7 @@ impl Default for ScanOptions {
             max_files: 250_000,
             max_depth: 32,
             max_body_bytes: 2 * 1024 * 1024,
+            max_total_body_bytes: 256 * 1024 * 1024,
             include_hidden: false,
             follow_symlinks: false,
         }
@@ -32,6 +34,7 @@ pub struct ScanStats {
     pub skipped: u64,
     pub unreadable: u64,
     pub bodies: u64,
+    pub body_bytes: u64,
     pub truncated: bool,
 }
 
@@ -91,7 +94,7 @@ pub fn scan_directory(root: &Path, options: &ScanOptions) -> (Vec<IndexDocument>
                 documents.push(index_path(
                     &path,
                     &metadata,
-                    options.max_body_bytes,
+                    body_budget(options, &stats),
                     &mut stats,
                 ));
                 if is_application_bundle(&path) {
@@ -111,12 +114,20 @@ pub fn scan_directory(root: &Path, options: &ScanOptions) -> (Vec<IndexDocument>
             documents.push(index_path(
                 &path,
                 &metadata,
-                options.max_body_bytes,
+                body_budget(options, &stats),
                 &mut stats,
             ));
         }
     }
     (documents, stats)
+}
+
+fn body_budget(options: &ScanOptions, stats: &ScanStats) -> u64 {
+    options.max_body_bytes.min(
+        options
+            .max_total_body_bytes
+            .saturating_sub(stats.body_bytes),
+    )
 }
 
 pub fn index_path(
@@ -150,6 +161,7 @@ pub fn index_path(
         match String::from_utf8(bytes) {
             Ok(body) => {
                 stats.bodies += 1;
+                stats.body_bytes += body.len() as u64;
                 document.body = Some(body);
             }
             Err(_) => {
@@ -300,6 +312,23 @@ mod tests {
         let (documents, stats) = scan_directory(&root, &options);
         assert_eq!(documents.len(), 2);
         assert!(stats.truncated);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn aggregate_body_budget_bounds_total_indexed_text() {
+        let root = temp_dir("body-budget");
+        fs::write(root.join("a.txt"), "aaaa").unwrap();
+        fs::write(root.join("b.txt"), "bbbb").unwrap();
+        let options = ScanOptions {
+            max_body_bytes: 8,
+            max_total_body_bytes: 5,
+            ..ScanOptions::default()
+        };
+        let (documents, stats) = scan_directory(&root, &options);
+        assert_eq!(documents.len(), 2);
+        assert_eq!(stats.bodies, 1);
+        assert_eq!(stats.body_bytes, 4);
         fs::remove_dir_all(root).unwrap();
     }
 
