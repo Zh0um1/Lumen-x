@@ -1047,13 +1047,20 @@ fn scan_roots(roots: &[PathBuf], options: &ScanOptions) -> (Vec<IndexDocument>, 
     let mut documents = Vec::new();
     let mut stats = ScanStats::default();
     for root in roots {
-        let (mut found, found_stats) = scan_directory(root, options);
+        let root_options = ScanOptions {
+            max_total_body_bytes: options
+                .max_total_body_bytes
+                .saturating_sub(stats.body_bytes),
+            ..options.clone()
+        };
+        let (mut found, found_stats) = scan_directory(root, &root_options);
         documents.append(&mut found);
         stats.visited += found_stats.visited;
         stats.indexed += found_stats.indexed;
         stats.skipped += found_stats.skipped;
         stats.unreadable += found_stats.unreadable;
         stats.bodies += found_stats.bodies;
+        stats.body_bytes += found_stats.body_bytes;
         stats.truncated |= found_stats.truncated;
     }
     (documents, stats)
@@ -1187,6 +1194,27 @@ mod tests {
             index_roots_in(None, &AppSettings::default(), &home),
             vec![home.clone()]
         );
+        fs::remove_dir_all(home).unwrap();
+    }
+
+    #[test]
+    fn aggregate_body_budget_is_shared_across_roots() {
+        let home = temp_home("multi-root-budget");
+        let first = home.join("first");
+        let second = home.join("second");
+        fs::create_dir_all(&first).unwrap();
+        fs::create_dir_all(&second).unwrap();
+        fs::write(first.join("a.txt"), "aaaa").unwrap();
+        fs::write(second.join("b.txt"), "bbbb").unwrap();
+        let options = ScanOptions {
+            max_body_bytes: 8,
+            max_total_body_bytes: 5,
+            ..ScanOptions::default()
+        };
+        let (documents, stats) = scan_roots(&[first, second], &options);
+        assert_eq!(documents.len(), 2);
+        assert_eq!(stats.bodies, 1);
+        assert_eq!(stats.body_bytes, 4);
         fs::remove_dir_all(home).unwrap();
     }
 
