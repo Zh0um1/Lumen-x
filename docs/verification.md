@@ -16,6 +16,10 @@ cargo run --offline -p lumen-x -- --i18n-check
 - `cargo clippy --offline --workspace --all-targets -- -D warnings`: pass.
 - `cargo test --offline --workspace`: pass (domain, net, preview, core, app,
   platform, UI; 110 tests total).
+- `cargo check --offline --target x86_64-pc-windows-gnu -p lumen-x`: pass
+  (includes the GPUI Kit launcher window and the Windows GUI-subsystem build).
+- `cargo clippy --offline --target x86_64-pc-windows-gnu -p lumen-x --all-targets -- -D warnings`:
+  pass.
 - `cargo build --offline --workspace --release`: pass.
 - `lumen-x --smoke`: `SMOKE OK`.
 - `lumen-x --i18n-check`: 8 locales, 1,172 keys each.
@@ -24,37 +28,24 @@ cargo run --offline -p lumen-x -- --i18n-check
 
 ## Dependency audit
 
-`cargo audit --no-fetch` loads 1,641 advisories from the local RustSec mirror
-and reports three `serde_json 1.0.151` advisories:
-
-- `RUSTSEC-2026-0650` (stack overflow while parsing deeply nested untrusted
-  `Value` inputs), patched in `>=1.0.157`;
-- `RUSTSEC-2026-0649` (`RawValue` map validation), patched in `>=1.0.157`;
-- `RUSTSEC-2026-0659` (non-UTF-8 bool map-key error text), patched in
-  `>=1.0.156`.
-
-The registry cache only contains `1.0.151` and the sandbox cannot reach
-crates.io, so the lock cannot be upgraded here. Mitigation: every untrusted
-JSON ingest path rejects nesting beyond `MAX_JSON_NESTING` (128) before
-recursive deserialization: settings/snippets/lock files in `lumen-app`, calc /
-bookmarks / frecency / snippets / update envelopes in `lumen-domain`, and
-provider SSE frames in `lumen-net`. The embedded locale catalogues are trusted.
-The code does not use `RawValue`, and the remaining advisory is an
-error-message path. Upgrade `serde_json` to `1.0.157+` when registry access is
-available and rerun `cargo audit --no-fetch`.
+`serde_json` was upgraded from `1.0.151` to `1.0.157`, clearing the three
+`serde_json` advisories previously recorded here. `cargo audit --no-fetch`
+now reports only unmaintained/yanked dependency warnings (chrono, instant,
+paste, rustls-pemfile, ttf-parser, zbus/zvariant, and a yanked serde patch
+release pulled in by the GPUI dependency graph); it reports no vulnerability
+advisories.
 
 ## Environment constraints
 
 - The sandbox denies TCP socket creation. The three loopback transport tests
   detect `PermissionDenied` and print a skip notice; assertions still run in
   environments where loopback sockets are permitted.
-- No registry network access. `anyhow`, `quick-xml`, and `zip` are provided as
-  narrow local compatibility crates under `vendor/` and patched via
-  `[patch.crates-io]`.
-- GPUI/GPUI Kit are not present in the offline registry. The GPUI element
-  adapter, screenshots, and live desktop checks are therefore pending; the
-  view model, focus rules, actions, design tokens, and headless renderer are
-  verified.
+- `quick-xml` and `zip` are provided as narrow local compatibility crates under
+  `vendor/` and patched via `[patch.crates-io]`; `anyhow` now uses the real
+  crates.io release required by GPUI.
+- GPUI Kit `0.12.0` is compiled for macOS/Windows only. Linux CI keeps the
+  headless path; cross-target `cargo check` was used to validate the Windows
+  adapter locally, while macOS shader generation requires an Apple toolchain.
 
 ## Live checks still required
 

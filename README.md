@@ -15,23 +15,27 @@ and never pays a JSON/FFI/IPC round trip per keystroke.
 | `lumen-app` | UI-independent `AppState`, generation-safe `SearchController`, command registry, settings, migration, i18n, index lease |
 | `lumen-platform` | Platform traits and macOS/Windows-native adapters (Carbon/Win32 hotkeys, clipboard, file dialogs, keychain/secret-tool) |
 | `lumen-ui` | GPUI-ready view model, design tokens, focus/overlay rules, typed UI events, headless renderer |
-| `apps/lumen-x` | Lifecycle, dependency assembly, REPL/smoke harness |
+| `apps/lumen-x` | GPUI Kit window on macOS/Windows, lifecycle, CLI/smoke harness |
 
 `lumen-domain`, `lumen-net`, and `lumen-preview` retain their original tests.
-The workspace vendors a small offline-compatible subset of `anyhow`,
-`quick-xml`, and `zip` because the execution environment has no registry
-network access. These shims cover exactly the API surface required by the
-migrated crates; they are patched through `[patch.crates-io]`.
+The workspace vendors small offline-compatible subsets of `quick-xml` and
+`zip` for the migrated preview crates. `anyhow` now resolves to the real
+crates.io release so GPUI's error paths compile unchanged.
 
 ## Build and run
 
 ```sh
 cargo build --workspace
 cargo test --workspace
+cargo run -p lumen-x
 cargo run -p lumen-x -- --data-dir /tmp/lumen-x-data --index . --search Cargo
 cargo run -p lumen-x -- --data-dir /tmp/lumen-x-data --smoke
 cargo run -p lumen-x -- --i18n-check
 ```
+
+On macOS and Windows, running `lumen-x` without CLI flags opens the GPUI Kit
+launcher window. `--headless` forces the terminal REPL. `--search`, `--smoke`,
+and `--i18n-check` remain deterministic CLI paths for CI.
 
 `--data-dir` is also available through `LUMEN_X_DATA_DIR`. The launcher reuses
 the legacy `Lumen` data root by default:
@@ -44,8 +48,14 @@ Settings migrate once into `lumen-x-settings.json`; legacy settings and
 
 ## Current status
 
-Implemented and verified headlessly:
+Implemented:
 
+- GPUI Kit launcher window with a native titlebar, focused search input,
+  clickable result rows, keyboard selection, preview pane, open/copy actions,
+  onboarding banner, and recoverable error overlay;
+- background startup indexing of `search_scope` (or Desktop/Documents/Downloads),
+  with the active query rerun when the index is ready;
+- macOS `.app` packaging (ad-hoc signed) and Windows GUI-subsystem release builds;
 - typed search cancellation/generation state machine with `expected_id` race tests,
   plus deterministic calculator and snippet instant results;
 - legacy settings/snippet migration, corrupt-file protection, and eight-locale key parity;
@@ -59,13 +69,12 @@ Implemented and verified headlessly:
 - Carbon/Win32 hotkey adapters, loopback HTTP, clipboard/file-dialog/secret adapters;
 - a runnable smoke path: scan → typed search → selection → preview → overlay → command dispatch.
 
-Still dependency- or hardware-gated:
+Still hardware- or scope-gated:
 
-- the GPUI 0.12 element adapter. `gpui`/`gpui-kit` are not present in the
-  offline registry, so `lumen-ui` exposes the stable view model and renderer
-  boundary that the adapter consumes;
-- live macOS/Windows verification of non-activating panels, IME, AX selection,
-  tray, WebView previews, code signing, and installers;
+- live macOS/Windows acceptance of non-activating panels, global hotkey wake,
+  IME composition, AX selection, tray, and WebView PDF/Office previews;
+- image/PDF/Office rendering inside the preview pane (routing and bounded
+  loading exist; the pane currently shows the typed placeholder/metadata);
 - full SQLite query/index-write port. Startup compatibility, backup, and writer
   serialization are implemented; search currently runs over the in-process
   index and bounded scanner.

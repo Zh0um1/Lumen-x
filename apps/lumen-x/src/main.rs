@@ -1,8 +1,13 @@
 //! Lumen-x lifecycle entry point.
 //!
-//! The production build swaps the headless renderer for the GPUI adapter. This
-//! binary keeps the same state, action, and platform wiring so the lifecycle
-//! can be exercised in CI and over SSH.
+//! On macOS and Windows the default entry point opens the GPUI Kit launcher
+//! window. CLI flags still expose the deterministic headless lifecycle used by
+//! CI, SSH sessions, and smoke tests.
+
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+mod gui;
 
 use lumen_app::{
     ActionDispatcher, AppCommand, AppState, DataPaths, I18n, IndexLock, Locale, PanelMode,
@@ -25,6 +30,7 @@ struct Args {
     index: Option<PathBuf>,
     query: Option<String>,
     native: bool,
+    headless: bool,
     smoke: bool,
     i18n_check: bool,
     help: bool,
@@ -92,6 +98,14 @@ fn run() -> Result<(), String> {
         } else {
             PanelMode::Onboarding
         };
+    }
+
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    {
+        let cli_mode = args.smoke || args.query.is_some() || args.headless;
+        if !cli_mode {
+            return gui::run(state, args.index.clone());
+        }
     }
 
     let mut services = if args.native {
@@ -323,6 +337,7 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Args, String> {
                 );
             }
             "--native" => parsed.native = true,
+            "--headless" => parsed.headless = true,
             "--smoke" => parsed.smoke = true,
             "--i18n-check" => parsed.i18n_check = true,
             "--help" | "-h" => parsed.help = true,
@@ -343,6 +358,7 @@ fn print_help() {
            --data-dir <path>   Reuse a specific Lumen data directory\n\
            --index <dir>       Scan a directory into the in-memory index\n\
            -s, --search <q>    Run one search and print the launcher snapshot\n\
+           --headless          Force the terminal REPL instead of the GUI\n\
            --native            Try native hotkey/clipboard adapters\n\
            --smoke             Run the scripted end-to-end smoke test\n\
            --i18n-check        Validate all eight locale catalogues\n\

@@ -93,10 +93,42 @@ jobs:
         run: |
           set -euo pipefail
           VERSION="${{ needs.meta.outputs.version }}"
-          mkdir -p dist/stage
-          cp target/release/lumen-x dist/stage/lumen-x
+          APP="dist/stage/Lumen-x.app"
+          mkdir -p "$APP/Contents/MacOS"
+          cp target/release/lumen-x "$APP/Contents/MacOS/lumen-x"
+          cat > "$APP/Contents/Info.plist" <<EOF
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>CFBundleDevelopmentRegion</key>
+            <string>en</string>
+            <key>CFBundleExecutable</key>
+            <string>lumen-x</string>
+            <key>CFBundleIdentifier</key>
+            <string>com.zh0um1.lumen-x</string>
+            <key>CFBundleInfoDictionaryVersion</key>
+            <string>6.0</string>
+            <key>CFBundleName</key>
+            <string>Lumen-x</string>
+            <key>CFBundlePackageType</key>
+            <string>APPL</string>
+            <key>CFBundleShortVersionString</key>
+            <string>${VERSION}</string>
+            <key>CFBundleVersion</key>
+            <string>${VERSION}</string>
+            <key>LSMinimumSystemVersion</key>
+            <string>14.0</string>
+            <key>NSHighResolutionCapable</key>
+            <true/>
+            <key>NSPrincipalClass</key>
+            <string>NSApplication</string>
+          </dict>
+          </plist>
+          EOF
+          codesign --force --deep --sign - "$APP"
           cp README.md dist/stage/README.md
-          tar -czf "dist/Lumen-x-${VERSION}-macos-arm64.tar.gz" -C dist/stage lumen-x README.md
+          tar -czf "dist/Lumen-x-${VERSION}-macos-arm64.tar.gz" -C dist/stage "Lumen-x.app" README.md
           rm -rf dist/stage
           ls -lh dist
 
@@ -196,16 +228,18 @@ jobs:
             if [ -n "${INPUT_NOTES:-}" ]; then
               printf '%s\n\n' "$INPUT_NOTES"
             fi
-            printf 'Headless Rust release built natively on macOS arm64 and Windows x64 runners.\n\n'
+            printf 'GUI release built natively with GPUI Kit on macOS arm64 and Windows x64 runners.\n\n'
             printf '#### macOS\n'
             printf -- '- `Lumen-x-%s-macos-arm64.tar.gz`\n' "$VERSION"
             printf -- '- Apple Silicon, macOS 14+\n'
-            printf -- '- Unsigned community build: remove quarantine with `xattr -dr com.apple.quarantine <binary>` if needed.\n\n'
+            printf -- '- Extract the archive and open `Lumen-x.app` (right-click → Open on first launch).\n'
+            printf -- '- Ad-hoc signed community build; if macOS quarantines it, run `xattr -dr com.apple.quarantine Lumen-x.app`.\n\n'
             printf '#### Windows\n'
             printf -- '- `Lumen-x-%s-windows-x64.zip`\n' "$VERSION"
             printf -- '- Windows 10/11 x64\n'
+            printf -- '- Extract and run `lumen-x.exe`; it opens the GPUI launcher window without a console.\n'
             printf -- '- Unsigned community build: SmartScreen may warn on first launch.\n\n'
-            printf 'The GPUI element adapter and native platform acceptance remain in progress; this binary exposes the headless launcher CLI.\n'
+            printf '`v0.1.0` was a headless-only build. This release opens the GPUI launcher window by default; `--headless` still selects the terminal REPL when a console is attached.\n'
           } > release-notes.md
           cat release-notes.md
 

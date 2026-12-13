@@ -11,7 +11,7 @@ row is `verified` on both target operating systems.
 
 | Surface | Legacy reference | Status | Evidence / remaining |
 | --- | --- | --- | --- |
-| Search launcher panel | macOS `LauncherViews`, Windows `windows/ui` | pending | State/view model exists; GPUI element adapter not compiled offline |
+| Search launcher panel | macOS `LauncherViews`, Windows `windows/ui` | ported | GPUI Kit window in `apps/lumen-x/src/gui.rs`; live screenshot acceptance pending |
 | Non-activating floating panel | AppKit `NSPanel` / `WS_EX_NOACTIVATE` | hardware-gated | Platform trait exists; live AppKit/Win32 subclassing pending |
 | Global hotkey wake/hide | Carbon / Win32 `RegisterHotKey` | ported | `lumen-platform::hotkey`; live registration untested here |
 | Multi-monitor placement | `PanelGeometryController` | ported | `center_in_work_area` + monitor trait; native enumeration pending |
@@ -29,7 +29,7 @@ row is `verified` on both target operating systems.
 | Calculator and snippet instant results | inline calc / snippet library | verified | Typed `HitKind::Calculator`/`Snippet` fusion with stable IDs |
 | Folders and application bundles | launcher result families | verified | Scanner emits `HitKind::Folder`/`Application`; app bundles are not descended |
 | Keyboard navigation | launcher key handlers | verified | `events` + action registry tests |
-| Selection and empty/loading state | launcher views | ported | View model covers rows, selection, empty, status |
+| Selection and empty/loading state | launcher views | ported | GPUI rows, selection, onboarding banner, indexing status, and empty states wired |
 | Result actions (open/reveal/copy/pin/ignore) | macOS/Windows action catalogs | ported | Open/reveal/copy commands; pin/ignore/secondary actions pending |
 | Recent/home list | launcher home | pending | Empty state exists; frecency UI pending |
 | Search syntax/filtering/sorting | launcher query parser | pending | Not yet ported |
@@ -55,7 +55,7 @@ row is `verified` on both target operating systems.
 | Legacy settings migration | `windows-settings.json` / `settings.json` / UserDefaults | ported | JSON fixtures + macOS plist parser; live defaults read untested |
 | Snippet migration | `Snippets/snippets.json` | verified | Import/dedup/corrupt-source tests |
 | Settings search/validation | settings views | ported | Validation issue list; GPUI panes pending |
-| Onboarding/permission flow | `OnboardingView` | pending | `PanelMode::Onboarding` + overlays exist; view/flow pending |
+| Onboarding/permission flow | `OnboardingView` | ported | First-run banner and permission/error overlay exist; full permission walkthrough pending |
 | Light/dark tokens | `LumenTheme` | verified | Exact palette extracted into `lumen-ui::design` |
 | Screenshot baselines | existing visual language | pending | Requires GPUI renderer |
 

@@ -12,7 +12,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.1.1"
 edition = "2024"
 
 [workspace.dependencies]
@@ -23,7 +23,6 @@ serde_json = "1"
 unicode-normalization = "0.1"
 
 [patch.crates-io]
-anyhow = { path = "vendor/anyhow" }
 quick-xml = { path = "vendor/quick-xml" }
 zip = { path = "vendor/zip" }
 
