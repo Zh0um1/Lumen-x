@@ -395,6 +395,7 @@ struct MSG {
 }
 
 #[cfg(windows)]
+#[link(name = "user32")]
 unsafe extern "system" {
     fn RegisterHotKey(window: *mut std::ffi::c_void, id: i32, modifiers: u32, vk: u32) -> i32;
     fn UnregisterHotKey(window: *mut std::ffi::c_void, id: i32) -> i32;
