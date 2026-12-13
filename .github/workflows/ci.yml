@@ -48,15 +48,23 @@ jobs:
       - name: GUI launch smoke (macOS)
         if: runner.os == 'macOS'
         timeout-minutes: 3
-        run: target/release/lumen-x --data-dir "${{ runner.temp }}/lumen-x-gui-smoke-${{ github.run_id }}" --gui-smoke
+        run: |
+          fixture="${{ runner.temp }}/lumen-x-gui-fixture"
+          mkdir -p "$fixture"
+          printf 'lumen gui smoke\n' > "$fixture/smoke.md"
+          target/release/lumen-x --data-dir "${{ runner.temp }}/lumen-x-gui-smoke-${{ github.run_id }}" --index "$fixture" --gui-smoke
 
       - name: GUI launch smoke (Windows)
         if: runner.os == 'Windows'
         timeout-minutes: 3
         shell: pwsh
         run: |
-          & target/release/lumen-x.exe --data-dir "$env:RUNNER_TEMP\lumen-x-gui-smoke-${{ github.run_id }}" --gui-smoke
-          if ($LASTEXITCODE -ne 0) { throw "GUI smoke failed with exit code $LASTEXITCODE" }
+          $fixture = Join-Path $env:RUNNER_TEMP "lumen-x-gui-fixture"
+          New-Item -ItemType Directory -Force -Path $fixture | Out-Null
+          Set-Content -Path (Join-Path $fixture "smoke.md") -Value "lumen gui smoke"
+          $processArgs = @("--data-dir", "$env:RUNNER_TEMP\lumen-x-gui-smoke-${{ github.run_id }}", "--index", $fixture, "--gui-smoke")
+          $process = Start-Process -FilePath "target/release/lumen-x.exe" -ArgumentList $processArgs -Wait -PassThru
+          if ($process.ExitCode -ne 0) { throw "GUI smoke failed with exit code $($process.ExitCode)" }
 
       - name: Run launcher smoke test
         run: cargo run --locked --release -p lumen-x -- --data-dir "${{ runner.temp }}/lumen-x-smoke-${{ github.run_id }}" --smoke
