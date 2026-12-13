@@ -31,6 +31,7 @@ struct Args {
     query: Option<String>,
     native: bool,
     headless: bool,
+    gui_smoke: bool,
     smoke: bool,
     i18n_check: bool,
     help: bool,
@@ -108,7 +109,11 @@ fn run() -> Result<(), String> {
 
     if launch_mode(&args) == LaunchMode::Gui {
         #[cfg(any(target_os = "macos", target_os = "windows"))]
-        return gui::run(state, args.index.clone());
+        return gui::run(state, args.index.clone(), args.gui_smoke);
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    if args.gui_smoke {
+        return Err("--gui-smoke requires macOS or Windows".to_owned());
     }
 
     let mut services = if args.native {
@@ -341,6 +346,7 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Args, String> {
             }
             "--native" => parsed.native = true,
             "--headless" => parsed.headless = true,
+            "--gui-smoke" => parsed.gui_smoke = true,
             "--smoke" => parsed.smoke = true,
             "--i18n-check" => parsed.i18n_check = true,
             "--help" | "-h" => parsed.help = true,
@@ -380,6 +386,7 @@ fn print_help() {
            --index <dir>       Scan a directory into the in-memory index\n\
            -s, --search <q>    Run one search and print the launcher snapshot\n\
            --headless          Force the terminal REPL instead of the GUI\n\
+           --gui-smoke         Open the GUI, then exit successfully after a delay\n\
            --native            Try native hotkey/clipboard adapters\n\
            --smoke             Run the scripted end-to-end smoke test\n\
            --i18n-check        Validate all eight locale catalogues\n\
@@ -426,6 +433,14 @@ mod tests {
         }
         assert_eq!(
             launch_mode_for(&args(&["--search", "lumen"]), true),
+            LaunchMode::Cli
+        );
+        assert_eq!(
+            launch_mode_for(&args(&["--gui-smoke"]), true),
+            LaunchMode::Gui
+        );
+        assert_eq!(
+            launch_mode_for(&args(&["--gui-smoke"]), false),
             LaunchMode::Cli
         );
     }

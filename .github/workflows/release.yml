@@ -88,6 +88,10 @@ jobs:
       - name: Build release binary
         run: cargo build --workspace --locked --release
 
+      - name: GUI launch smoke
+        timeout-minutes: 3
+        run: target/release/lumen-x --data-dir "${{ runner.temp }}/lumen-x-gui-smoke-${{ github.run_id }}" --gui-smoke
+
       - name: Package macOS artifact
         shell: bash
         run: |
@@ -172,6 +176,13 @@ jobs:
 
       - name: Build release binary
         run: cargo build --workspace --locked --release
+
+      - name: GUI launch smoke
+        timeout-minutes: 3
+        shell: pwsh
+        run: |
+          & target/release/lumen-x.exe --data-dir "$env:RUNNER_TEMP\lumen-x-gui-smoke-${{ github.run_id }}" --gui-smoke
+          if ($LASTEXITCODE -ne 0) { throw "GUI smoke failed with exit code $LASTEXITCODE" }
 
       - name: Package Windows artifact
         shell: pwsh

@@ -29,9 +29,10 @@ const PREVIEW_WIDTH: f32 = 320.0;
 const MAX_INDEX_FILES_PER_ROOT: usize = 25_000;
 const MAX_INDEX_DEPTH: usize = 8;
 const SEARCH_DEBOUNCE: Duration = Duration::from_millis(70);
+const GUI_SMOKE_TIMEOUT: Duration = Duration::from_secs(20);
 
 /// Open the production launcher window and run the GPUI event loop.
-pub fn run(state: AppState, index_root: Option<PathBuf>) -> Result<(), String> {
+pub fn run(state: AppState, index_root: Option<PathBuf>, smoke: bool) -> Result<(), String> {
     gpui_kit::application()
         .with_assets(gpui_kit::assets::Assets)
         .run(move |cx| {
@@ -60,10 +61,37 @@ pub fn run(state: AppState, index_root: Option<PathBuf>) -> Result<(), String> {
                 view
             });
 
-            if let Err(error) = view {
-                eprintln!("lumen-x: failed to open the launcher window: {error}");
-                cx.quit();
-                return;
+            let (_, view) = match view {
+                Ok(opened) => opened,
+                Err(error) => {
+                    eprintln!("lumen-x: failed to open the launcher window: {error}");
+                    cx.quit();
+                    return;
+                }
+            };
+            if smoke {
+                let attempts = GUI_SMOKE_TIMEOUT.as_millis() / 100;
+                cx.spawn(async move |cx| {
+                    for _ in 0..attempts {
+                        cx.background_executor()
+                            .timer(Duration::from_millis(100))
+                            .await;
+                        if cx.update(|cx| view.read(cx).smoke_ready()) {
+                            break;
+                        }
+                    }
+                    match cx.update(|cx| view.read(cx).smoke_status()) {
+                        Ok(()) => {
+                            println!("GUI SMOKE OK");
+                            cx.update(|cx| cx.quit());
+                        }
+                        Err(message) => {
+                            eprintln!("GUI SMOKE FAILED: {message}");
+                            std::process::exit(1);
+                        }
+                    }
+                })
+                .detach();
             }
             std::mem::forget(cx.on_window_closed(|cx, _| cx.quit()));
         });
@@ -211,6 +239,20 @@ impl LumenView {
             ComponentThemeMode::Light
         };
         ComponentTheme::change(mode, Some(window), cx);
+    }
+
+    fn smoke_ready(&self) -> bool {
+        !self.state.indexing.running
+    }
+
+    fn smoke_status(&self) -> Result<(), String> {
+        if self.state.indexing.running {
+            return Err("indexing did not finish before the GUI smoke timeout".to_owned());
+        }
+        if let Some(PanelOverlay::Error { message, .. }) = self.state.active_overlay() {
+            return Err(format!("startup error overlay: {message}"));
+        }
+        Ok(())
     }
 
     fn start_indexing(&mut self, roots: Vec<PathBuf>, cx: &mut Context<Self>) {

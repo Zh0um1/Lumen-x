@@ -45,6 +45,19 @@ jobs:
       - name: Build release
         run: cargo build --workspace --locked --release
 
+      - name: GUI launch smoke (macOS)
+        if: runner.os == 'macOS'
+        timeout-minutes: 3
+        run: target/release/lumen-x --data-dir "${{ runner.temp }}/lumen-x-gui-smoke-${{ github.run_id }}" --gui-smoke
+
+      - name: GUI launch smoke (Windows)
+        if: runner.os == 'Windows'
+        timeout-minutes: 3
+        shell: pwsh
+        run: |
+          & target/release/lumen-x.exe --data-dir "$env:RUNNER_TEMP\lumen-x-gui-smoke-${{ github.run_id }}" --gui-smoke
+          if ($LASTEXITCODE -ne 0) { throw "GUI smoke failed with exit code $LASTEXITCODE" }
+
       - name: Run launcher smoke test
         run: cargo run --locked --release -p lumen-x -- --data-dir "${{ runner.temp }}/lumen-x-smoke-${{ github.run_id }}" --smoke
 
