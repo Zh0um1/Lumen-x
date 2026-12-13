@@ -37,6 +37,12 @@ struct Args {
     version: bool,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum LaunchMode {
+    Gui,
+    Cli,
+}
+
 fn main() -> ExitCode {
     match run() {
         Ok(()) => ExitCode::SUCCESS,
@@ -100,12 +106,9 @@ fn run() -> Result<(), String> {
         };
     }
 
-    #[cfg(any(target_os = "macos", target_os = "windows"))]
-    {
-        let cli_mode = args.smoke || args.query.is_some() || args.headless;
-        if !cli_mode {
-            return gui::run(state, args.index.clone());
-        }
+    if launch_mode(&args) == LaunchMode::Gui {
+        #[cfg(any(target_os = "macos", target_os = "windows"))]
+        return gui::run(state, args.index.clone());
     }
 
     let mut services = if args.native {
@@ -348,6 +351,24 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Args, String> {
     Ok(parsed)
 }
 
+fn launch_mode(args: &Args) -> LaunchMode {
+    launch_mode_for(args, cfg!(any(target_os = "macos", target_os = "windows")))
+}
+
+fn launch_mode_for(args: &Args, gui_supported: bool) -> LaunchMode {
+    let cli_requested = args.smoke
+        || args.query.is_some()
+        || args.headless
+        || args.help
+        || args.version
+        || args.i18n_check;
+    if gui_supported && !cli_requested {
+        LaunchMode::Gui
+    } else {
+        LaunchMode::Cli
+    }
+}
+
 fn print_help() {
     println!(
         "Lumen-x {}\n\
@@ -376,4 +397,44 @@ fn system_is_dark() -> bool {
     std::env::var("LUMEN_X_THEME")
         .map(|theme| theme.eq_ignore_ascii_case("dark"))
         .unwrap_or(false)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn args(values: &[&str]) -> Args {
+        parse_args(values.iter().map(|value| (*value).to_owned())).unwrap()
+    }
+
+    #[test]
+    fn gui_is_the_default_only_when_supported_and_no_cli_operation_is_requested() {
+        assert_eq!(launch_mode_for(&args(&[]), true), LaunchMode::Gui);
+        assert_eq!(launch_mode_for(&args(&[]), false), LaunchMode::Cli);
+        for cli in [
+            "--headless",
+            "--smoke",
+            "--i18n-check",
+            "--help",
+            "--version",
+        ] {
+            assert_eq!(
+                launch_mode_for(&args(&[cli]), true),
+                LaunchMode::Cli,
+                "{cli}"
+            );
+        }
+        assert_eq!(
+            launch_mode_for(&args(&["--search", "lumen"]), true),
+            LaunchMode::Cli
+        );
+    }
+
+    #[test]
+    fn parse_args_accepts_headless_and_data_overrides() {
+        let parsed = args(&["--headless", "--data-dir", "/tmp/lumen", "--native"]);
+        assert!(parsed.headless);
+        assert!(parsed.native);
+        assert_eq!(parsed.data_dir, Some(PathBuf::from("/tmp/lumen")));
+    }
 }

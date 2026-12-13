@@ -127,8 +127,12 @@ jobs:
           </plist>
           EOF
           codesign --force --deep --sign - "$APP"
+          plutil -lint "$APP/Contents/Info.plist"
+          codesign --verify --deep --strict --verbose=2 "$APP"
           cp README.md dist/stage/README.md
           tar -czf "dist/Lumen-x-${VERSION}-macos-arm64.tar.gz" -C dist/stage "Lumen-x.app" README.md
+          tar -tzf "dist/Lumen-x-${VERSION}-macos-arm64.tar.gz" | grep -qx "Lumen-x.app/Contents/MacOS/lumen-x"
+          test -x "$APP/Contents/MacOS/lumen-x"
           rm -rf dist/stage
           ls -lh dist
 
@@ -180,6 +184,22 @@ jobs:
           Copy-Item "README.md" (Join-Path $stage "README.md")
           New-Item -ItemType Directory -Force -Path "dist" | Out-Null
           Compress-Archive -Path (Join-Path $stage "*") -DestinationPath "dist/Lumen-x-$version-windows-x64.zip" -Force
+          $exe = Join-Path $stage "lumen-x.exe"
+          if (-not (Test-Path -LiteralPath $exe)) { throw "lumen-x.exe is missing from the package stage" }
+          $bytes = [System.IO.File]::ReadAllBytes($exe)
+          $peOffset = [BitConverter]::ToInt32($bytes, 0x3C)
+          $subsystem = [BitConverter]::ToUInt16($bytes, $peOffset + 0x5C)
+          if ($subsystem -ne 2) { throw "expected Windows GUI subsystem 2, found $subsystem" }
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $zipPath = (Resolve-Path "dist/Lumen-x-$version-windows-x64.zip").Path
+          $zip = [System.IO.Compression.ZipFile]::OpenRead($zipPath)
+          try {
+            if (-not ($zip.Entries | Where-Object { $_.FullName -eq "lumen-x.exe" })) {
+              throw "lumen-x.exe is missing from the release zip"
+            }
+          } finally {
+            $zip.Dispose()
+          }
           Get-ChildItem dist | Format-Table Name, Length
 
       - name: Upload Windows artifact

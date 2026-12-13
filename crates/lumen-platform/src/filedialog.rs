@@ -172,33 +172,74 @@ impl FileDialogService for CommandFileDialog {
 
     fn open(&mut self, path: &Path) -> PlatformResult<()> {
         #[cfg(target_os = "macos")]
-        let status = Command::new("open").arg(path).status()?;
-
-        #[cfg(windows)]
-        let status = Command::new("cmd")
-            .args(["/C", "start", ""])
-            .arg(path)
-            .status()?;
+        {
+            let status = Command::new("open").arg(path).status()?;
+            open_status(status)
+        }
 
         #[cfg(all(unix, not(target_os = "macos")))]
-        let status = Command::new("xdg-open").arg(path).status()?;
+        {
+            let status = Command::new("xdg-open").arg(path).status()?;
+            open_status(status)
+        }
+
+        #[cfg(windows)]
+        {
+            shell_execute(path)
+        }
 
         #[cfg(not(any(unix, windows)))]
-        return Err(crate::error::PlatformError::Unsupported(
-            "open with default application",
-        ));
-
-        if status.success() {
-            Ok(())
-        } else {
-            Err(PlatformError::Unavailable(
-                "default application exited unsuccessfully".to_owned(),
+        {
+            Err(crate::error::PlatformError::Unsupported(
+                "open with default application",
             ))
         }
     }
 
     fn backend_name(&self) -> &'static str {
         "command"
+    }
+}
+
+#[cfg(unix)]
+fn open_status(status: std::process::ExitStatus) -> PlatformResult<()> {
+    if status.success() {
+        Ok(())
+    } else {
+        Err(PlatformError::Unavailable(
+            "default application exited unsuccessfully".to_owned(),
+        ))
+    }
+}
+
+#[cfg(windows)]
+fn shell_execute(path: &Path) -> PlatformResult<()> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::UI::Shell::ShellExecuteW;
+    use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+
+    let operation: Vec<u16> = "open\0".encode_utf16().collect();
+    let file: Vec<u16> = path
+        .as_os_str()
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    let result = unsafe {
+        ShellExecuteW(
+            std::ptr::null_mut(),
+            operation.as_ptr(),
+            file.as_ptr(),
+            std::ptr::null(),
+            std::ptr::null(),
+            SW_SHOWNORMAL,
+        )
+    } as isize;
+    if result > 32 {
+        Ok(())
+    } else {
+        Err(PlatformError::Unavailable(format!(
+            "ShellExecuteW failed with code {result}"
+        )))
     }
 }
 

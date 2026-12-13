@@ -14,18 +14,21 @@ use gpui_kit::{
 };
 use lumen_app::{AppSettings, AppState, PanelMode, PanelOverlay, PreviewContent, instant_hits};
 use lumen_core::{
-    Hit, HitKind, IndexBackend, IndexDocument, MemoryIndex, ScanOptions, ScanStats, SearchRequest,
-    SearchSession, scan_directory,
+    CancelToken, CoreError, Hit, HitKind, IndexBackend, IndexDocument, MemoryIndex, ScanOptions,
+    ScanStats, SearchRequest, scan_directory,
 };
 use lumen_platform::PlatformServices;
 use lumen_ui::design::{DARK, Theme as UiTheme, resolve_theme};
 use std::path::PathBuf;
+use std::sync::{Arc, RwLock};
+use std::time::Duration;
 
 const WINDOW_WIDTH: f32 = 820.0;
 const WINDOW_HEIGHT: f32 = 560.0;
 const PREVIEW_WIDTH: f32 = 320.0;
 const MAX_INDEX_FILES_PER_ROOT: usize = 25_000;
 const MAX_INDEX_DEPTH: usize = 8;
+const SEARCH_DEBOUNCE: Duration = Duration::from_millis(70);
 
 /// Open the production launcher window and run the GPUI event loop.
 pub fn run(state: AppState, index_root: Option<PathBuf>) -> Result<(), String> {
@@ -68,22 +71,26 @@ pub fn run(state: AppState, index_root: Option<PathBuf>) -> Result<(), String> {
 }
 
 fn index_roots(explicit: Option<PathBuf>, settings: &AppSettings) -> Vec<PathBuf> {
+    index_roots_in(explicit, settings, &home_directory())
+}
+
+fn index_roots_in(
+    explicit: Option<PathBuf>,
+    settings: &AppSettings,
+    home: &std::path::Path,
+) -> Vec<PathBuf> {
     if let Some(root) = explicit {
         return vec![root];
     }
     if !settings.search_scope.is_empty() {
-        let roots: Vec<PathBuf> = settings
+        return settings
             .search_scope
             .iter()
             .filter(|path| path.is_dir())
             .cloned()
             .collect();
-        if !roots.is_empty() {
-            return roots;
-        }
     }
 
-    let home = home_directory();
     let mut roots = Vec::new();
     for name in ["Desktop", "Documents", "Downloads"] {
         let candidate = home.join(name);
@@ -92,7 +99,7 @@ fn index_roots(explicit: Option<PathBuf>, settings: &AppSettings) -> Vec<PathBuf
         }
     }
     if roots.is_empty() {
-        roots.push(home);
+        roots.push(home.to_path_buf());
     }
     roots
 }
@@ -109,14 +116,58 @@ fn home_directory() -> PathBuf {
         .unwrap_or_else(std::env::temp_dir)
 }
 
+#[derive(Clone, Debug, Default)]
+struct SharedIndex(Arc<RwLock<MemoryIndex>>);
+
+impl SharedIndex {
+    fn poisoned() -> CoreError {
+        CoreError::Backend("index lock was poisoned".to_owned())
+    }
+}
+
+impl IndexBackend for SharedIndex {
+    fn upsert(&mut self, documents: Vec<IndexDocument>) -> lumen_core::Result<()> {
+        self.0
+            .write()
+            .map_err(|_| Self::poisoned())?
+            .upsert(documents)
+    }
+
+    fn remove(&mut self, id: u64) -> lumen_core::Result<()> {
+        self.0.write().map_err(|_| Self::poisoned())?.remove(id)
+    }
+
+    fn clear(&mut self) -> lumen_core::Result<()> {
+        self.0.write().map_err(|_| Self::poisoned())?.clear()
+    }
+
+    fn len(&self) -> usize {
+        self.0.read().map(|index| index.len()).unwrap_or(0)
+    }
+
+    fn search(
+        &self,
+        request: &SearchRequest,
+        cancel: &CancelToken,
+    ) -> lumen_core::Result<Vec<Hit>> {
+        self.0
+            .read()
+            .map_err(|_| Self::poisoned())?
+            .search(request, cancel)
+    }
+}
+
 struct LumenView {
     state: AppState,
-    session: SearchSession<MemoryIndex>,
+    index: SharedIndex,
     services: PlatformServices,
     input: Entity<InputState>,
+    preview_generation: u64,
     _input_subscription: Subscription,
     _appearance_subscription: Subscription,
     _index_task: Option<gpui_kit::Task<()>>,
+    _search_task: Option<gpui_kit::Task<()>>,
+    _preview_task: Option<gpui_kit::Task<()>>,
 }
 
 impl LumenView {
@@ -135,17 +186,20 @@ impl LumenView {
         });
         let mut view = Self {
             state,
-            session: SearchSession::new(MemoryIndex::default()),
+            index: SharedIndex::default(),
             services: PlatformServices::native(),
             input,
+            preview_generation: 0,
             _input_subscription: input_subscription,
             _appearance_subscription: appearance_subscription,
             _index_task: None,
+            _search_task: None,
+            _preview_task: None,
         };
         view.state.indexing.running = true;
         view.state.indexing.message = Some("Preparing the local index...".to_owned());
         view.start_indexing(roots, cx);
-        view.run_search(cx);
+        view.request_search(cx);
         view
     }
 
@@ -163,6 +217,10 @@ impl LumenView {
         if roots.is_empty() {
             self.state.indexing.running = false;
             self.state.indexing.message = Some("No search folders were found.".to_owned());
+            self.state.push_overlay(PanelOverlay::Error {
+                message: "No readable search folders were found. Configure search_scope in the settings file or pass --index <dir>.".to_owned(),
+                recoverable: true,
+            });
             return;
         }
         let options = ScanOptions {
@@ -196,13 +254,14 @@ impl LumenView {
                         ""
                     }
                 ));
-                if let Err(error) = view.session.backend_mut().upsert(documents) {
+                let mut index = view.index.clone();
+                if let Err(error) = index.upsert(documents) {
                     view.state.push_overlay(PanelOverlay::Error {
                         message: format!("Indexing failed: {error}"),
                         recoverable: true,
                     });
                 }
-                view.run_search(cx);
+                view.request_search(cx);
                 cx.notify();
             });
         }));
@@ -216,60 +275,85 @@ impl LumenView {
     ) {
         match event {
             InputEvent::Change => {
-                self.state.close_preview();
+                self.close_preview();
                 self.state.mode = PanelMode::Search;
-                self.run_search(cx);
+                self.request_search(cx);
             }
             InputEvent::PressEnter { .. } => self.open_selected(cx),
             InputEvent::Focus | InputEvent::Blur => {}
         }
     }
 
-    fn run_search(&mut self, cx: &mut Context<Self>) {
+    fn request_search(&mut self, cx: &mut Context<Self>) {
         let query = self.input.read(cx).value().to_string();
         let mut request = SearchRequest::new(query).with_limit(self.state.settings.max_results);
         request.include_hidden = self.state.settings.include_hidden;
         let ticket = self.state.search.begin(request.clone());
-        let result = self
-            .session
-            .search_cancellable(&request, self.state.search.cancel_token());
-        match result {
-            Ok(mut hits) => {
-                let mut fused = instant_hits(&request.query, &self.state.settings);
-                fused.append(&mut hits);
-                fused.truncate(request.limit.min(self.state.settings.max_results));
-                self.state.search.accept(ticket, Ok(fused));
+        let cancel = self.state.search.cancel_token().clone();
+        let index = self.index.clone();
+        let query = request.query.clone();
+        self._search_task = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(SEARCH_DEBOUNCE).await;
+            if cancel.is_cancelled() {
+                return;
             }
-            Err(error) => {
-                self.state.search.accept(ticket, Err(error));
-            }
-        }
-        self.state.sync_search_selection();
+            let result = cx
+                .background_spawn(async move {
+                    lumen_core::search_cancellable(&index, &request, &cancel)
+                })
+                .await;
+            let _ = this.update(cx, |view, cx| {
+                match result {
+                    Ok(mut hits) => {
+                        let mut fused = instant_hits(&query, &view.state.settings);
+                        fused.append(&mut hits);
+                        fused.truncate(view.state.settings.max_results);
+                        view.state.search.accept(ticket, Ok(fused));
+                    }
+                    Err(error) => {
+                        view.state.search.accept(ticket, Err(error));
+                    }
+                }
+                view.state.sync_search_selection();
+                cx.notify();
+            });
+        }));
         cx.notify();
     }
 
     fn select_row(&mut self, index: usize, cx: &mut Context<Self>) {
-        if index >= self.state.hits().len() {
+        if self.state.active_overlay().is_some() || index >= self.state.hits().len() {
             return;
         }
         self.state.selected_index = Some(index);
-        self.state.refresh_preview();
         self.state.mode = PanelMode::Search;
-        cx.notify();
+        self.request_preview(cx);
     }
 
     fn preview_selected(&mut self, cx: &mut Context<Self>) {
-        if self.state.selected_hit().is_some() {
-            self.state.refresh_preview();
-            self.state.mode = PanelMode::Search;
-            cx.notify();
+        if self.state.active_overlay().is_none() && self.state.selected_hit().is_some() {
+            self.request_preview(cx);
         }
     }
 
     fn open_selected(&mut self, cx: &mut Context<Self>) {
+        if self.state.active_overlay().is_some() {
+            return;
+        }
         let Some(hit) = self.state.selected_hit().cloned() else {
             return;
         };
+        if !hit.passive_preview_allowed() {
+            self.state.push_overlay(PanelOverlay::Error {
+                message: format!(
+                    "{} is stored online-only. Download a local copy before opening it.",
+                    hit.display
+                ),
+                recoverable: true,
+            });
+            cx.notify();
+            return;
+        }
         if let Some(path) = hit.path.as_deref() {
             if let Err(error) = self.services.file_dialog.open(path) {
                 self.state.push_overlay(PanelOverlay::Error {
@@ -296,6 +380,9 @@ impl LumenView {
     }
 
     fn copy_selected(&mut self, cx: &mut Context<Self>) {
+        if self.state.active_overlay().is_some() {
+            return;
+        }
         let Some(hit) = self.state.selected_hit() else {
             return;
         };
@@ -318,20 +405,84 @@ impl LumenView {
         cx.notify();
     }
 
+    fn close_preview(&mut self) {
+        self.preview_generation = self.preview_generation.wrapping_add(1);
+        self.state.close_preview();
+    }
+
+    fn request_preview(&mut self, cx: &mut Context<Self>) {
+        if self.state.active_overlay().is_some() {
+            return;
+        }
+        let Some(hit) = self.state.selected_hit().cloned() else {
+            return;
+        };
+        self.preview_generation = self.preview_generation.wrapping_add(1);
+        let generation = self.preview_generation;
+        self.state.preview = None;
+        self.state.mode = PanelMode::Search;
+
+        let title = hit.display.clone();
+        let path = hit.path.clone();
+        let preview_hit = hit.clone();
+        if !hit.passive_preview_allowed() {
+            self.state.preview = Some(PreviewContent::from_title(
+                title,
+                path.as_deref(),
+                Some(&preview_hit),
+            ));
+            cx.notify();
+            return;
+        }
+        let selected_id = hit.id;
+        self._preview_task = Some(cx.spawn(async move |this, cx| {
+            let content = cx
+                .background_spawn(async move {
+                    PreviewContent::from_title(title, path.as_deref(), Some(&preview_hit))
+                })
+                .await;
+            let _ = this.update(cx, |view, cx| {
+                let still_selected = view
+                    .state
+                    .selected_hit()
+                    .is_some_and(|hit| hit.id == selected_id);
+                if view.preview_generation == generation && still_selected {
+                    view.state.preview = Some(content);
+                    view.state.mode = PanelMode::Search;
+                    cx.notify();
+                }
+            });
+        }));
+        cx.notify();
+    }
+
     fn on_key_down(
         &mut self,
         event: &gpui_kit::KeyDownEvent,
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.state.active_overlay().is_some() {
+            if event.keystroke.key == "escape" {
+                self.dismiss_overlay(cx);
+            }
+            cx.stop_propagation();
+            return;
+        }
         match event.keystroke.key.as_str() {
             "down" => {
                 self.state.select_next();
+                if self.state.preview.is_some() {
+                    self.request_preview(cx);
+                }
                 cx.stop_propagation();
                 cx.notify();
             }
             "up" => {
                 self.state.select_previous();
+                if self.state.preview.is_some() {
+                    self.request_preview(cx);
+                }
                 cx.stop_propagation();
                 cx.notify();
             }
@@ -340,16 +491,15 @@ impl LumenView {
                 cx.stop_propagation();
             }
             "escape" => {
-                if !self.state.close_top_overlay() {
-                    if self.state.preview.is_some() {
-                        self.state.close_preview();
-                    } else {
-                        self.input.update(cx, |input, cx| {
-                            input.set_value("", _window, cx);
-                        });
-                        self.state.search.reset();
-                        self.state.selected_index = None;
-                    }
+                if self.state.preview.is_some() {
+                    self.close_preview();
+                } else {
+                    self.input.update(cx, |input, cx| {
+                        input.set_value("", _window, cx);
+                    });
+                    self.state.search.reset();
+                    self.state.selected_index = None;
+                    self.preview_generation = self.preview_generation.wrapping_add(1);
                 }
                 cx.stop_propagation();
                 cx.notify();
@@ -410,6 +560,7 @@ impl LumenView {
                 Input::new(&self.input)
                     .id("lumen-search")
                     .cleanable(true)
+                    .disabled(self.state.active_overlay().is_some())
                     .w_full()
                     .h(px(44.0)),
             )
@@ -737,6 +888,7 @@ impl LumenView {
             .flex()
             .items_center()
             .justify_center()
+            .occlude()
             .bg(color(theme.canvas_background.with_alpha(0.82)))
             .child(
                 div()
@@ -919,4 +1071,83 @@ fn preview_body(content: &PreviewContent) -> String {
         PreviewContent::Unsupported { reason } => reason.clone(),
     };
     body.chars().take(12_000).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    fn temp_home(name: &str) -> PathBuf {
+        let root = std::env::temp_dir().join(format!(
+            "lumen-x-gui-{name}-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir_all(&root).unwrap();
+        root
+    }
+
+    #[test]
+    fn explicit_index_root_wins() {
+        let home = temp_home("explicit");
+        let settings = AppSettings::default();
+        assert_eq!(
+            index_roots_in(Some(PathBuf::from("/tmp/index")), &settings, &home),
+            vec![PathBuf::from("/tmp/index")]
+        );
+        fs::remove_dir_all(home).unwrap();
+    }
+
+    #[test]
+    fn configured_scope_is_used_when_directories_exist() {
+        let home = temp_home("scope");
+        let scope = home.join("workspace");
+        fs::create_dir_all(&scope).unwrap();
+        let settings = AppSettings {
+            search_scope: vec![scope.clone(), home.join("missing")],
+            ..AppSettings::default()
+        };
+        assert_eq!(index_roots_in(None, &settings, &home), vec![scope]);
+
+        let missing = AppSettings {
+            search_scope: vec![home.join("missing-a"), home.join("missing-b")],
+            ..AppSettings::default()
+        };
+        assert!(index_roots_in(None, &missing, &home).is_empty());
+        fs::remove_dir_all(home).unwrap();
+    }
+
+    #[test]
+    fn default_roots_use_common_user_directories_then_home() {
+        let home = temp_home("defaults");
+        let documents = home.join("Documents");
+        fs::create_dir_all(&documents).unwrap();
+        assert_eq!(
+            index_roots_in(None, &AppSettings::default(), &home),
+            vec![documents]
+        );
+
+        fs::remove_dir_all(home.join("Documents")).unwrap();
+        assert_eq!(
+            index_roots_in(None, &AppSettings::default(), &home),
+            vec![home.clone()]
+        );
+        fs::remove_dir_all(home).unwrap();
+    }
+
+    #[test]
+    fn preview_and_kind_labels_cover_typed_content() {
+        assert_eq!(hit_kind_label(HitKind::Application), "APP");
+        assert_eq!(
+            preview_body(&PreviewContent::CloudPlaceholder {
+                name: "report.pdf".to_owned(),
+                provider: "iCloud".to_owned(),
+            }),
+            "report.pdf is stored in iCloud. Download a local copy before previewing it."
+        );
+    }
 }

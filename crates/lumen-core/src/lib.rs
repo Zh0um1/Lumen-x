@@ -334,7 +334,8 @@ impl MemoryIndex {
             .nth(120)
             .map(|(offset, _)| index + offset)
             .unwrap_or(lower.len());
-        let mut snippet = body[start..end].replace(['\n', '\r', '\t'], " ");
+        let snippet_source = body.get(start..end).unwrap_or(&lower[start..end]);
+        let mut snippet = snippet_source.replace(['\n', '\r', '\t'], " ");
         snippet = snippet.split_whitespace().collect::<Vec<_>>().join(" ");
         if start > 0 {
             snippet.insert(0, '…');
@@ -648,6 +649,23 @@ mod tests {
         assert_eq!(
             first.iter().map(|hit| hit.id).collect::<Vec<_>>(),
             second.iter().map(|hit| hit.id).collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    fn lowercase_expansion_never_slices_the_original_body_out_of_bounds() {
+        let mut session = SearchSession::new(MemoryIndex::from_documents([IndexDocument::file(
+            1,
+            "/tmp/unicode.txt",
+        )
+        .with_body("İXYZ")]));
+        let hits = session.search("xyz", Mode::All, 10).unwrap();
+        assert_eq!(hits.len(), 1);
+        assert!(
+            hits[0]
+                .snippet
+                .as_deref()
+                .is_some_and(|snippet| snippet.contains("xyz"))
         );
     }
 
