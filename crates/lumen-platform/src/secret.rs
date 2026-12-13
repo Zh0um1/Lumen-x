@@ -39,6 +39,7 @@ impl CommandSecretStore {
         Self
     }
 
+    #[cfg(unix)]
     const SERVICE: &'static str = "io.github.surfire.lumen-x";
 }
 
@@ -105,11 +106,11 @@ impl SecretStore for CommandSecretStore {
                     value,
                 ])
                 .status()?;
-            return if status.success() {
+            if status.success() {
                 Ok(())
             } else {
                 Err(PlatformError::message("Keychain write failed"))
-            };
+            }
         }
         #[cfg(all(unix, not(target_os = "macos")))]
         {

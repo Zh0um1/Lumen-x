@@ -153,12 +153,12 @@ impl HotkeyService for NativeHotkey {
     fn poll_activation(&mut self) -> bool {
         #[cfg(target_os = "macos")]
         {
-            return MAC_ACTIVATION.swap(false, std::sync::atomic::Ordering::AcqRel);
+            MAC_ACTIVATION.swap(false, std::sync::atomic::Ordering::AcqRel)
         }
         #[cfg(windows)]
         {
             unsafe {
-                let mut message = MSG::default();
+                let mut message = Msg::default();
                 PeekMessageW(
                     &mut message,
                     std::ptr::null_mut(),
@@ -357,7 +357,7 @@ impl ParsedChord {
             Key::PageUp => 116,
             Key::PageDown => 121,
             Key::Char(ch) if ch.is_ascii_alphanumeric() => {
-                carbon_keycode(ch).ok_or_else(|| PlatformError::Unsupported("that hotkey key"))?
+                carbon_keycode(ch).ok_or(PlatformError::Unsupported("that hotkey key"))?
             }
             Key::Char(_) => return Err(PlatformError::Unsupported("that hotkey key")),
         })
@@ -375,7 +375,7 @@ const PM_REMOVE: u32 = 0x0001;
 #[repr(C)]
 #[derive(Default)]
 #[allow(dead_code)]
-struct POINT {
+struct Point {
     x: i32,
     y: i32,
 }
@@ -384,13 +384,13 @@ struct POINT {
 #[repr(C)]
 #[derive(Default)]
 #[allow(dead_code)]
-struct MSG {
+struct Msg {
     hwnd: *mut std::ffi::c_void,
     message: u32,
     w_param: usize,
     l_param: isize,
     time: u32,
-    point: POINT,
+    point: Point,
     private: u32,
 }
 
@@ -400,7 +400,7 @@ unsafe extern "system" {
     fn RegisterHotKey(window: *mut std::ffi::c_void, id: i32, modifiers: u32, vk: u32) -> i32;
     fn UnregisterHotKey(window: *mut std::ffi::c_void, id: i32) -> i32;
     fn PeekMessageW(
-        message: *mut MSG,
+        message: *mut Msg,
         window: *mut std::ffi::c_void,
         min: u32,
         max: u32,

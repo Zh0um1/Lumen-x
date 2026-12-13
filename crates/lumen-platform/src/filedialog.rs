@@ -67,7 +67,7 @@ impl FileDialogService for CommandFileDialog {
             );
             let mut command = Command::new("osascript");
             command.args(["-e", script.as_str()]);
-            return Self::run_capture(command);
+            Self::run_capture(command)
         }
 
         #[cfg(windows)]
@@ -81,7 +81,7 @@ impl FileDialogService for CommandFileDialog {
             );
             let mut command = Command::new("powershell");
             command.args(["-NoProfile", "-NonInteractive", "-Command", script.as_str()]);
-            return Self::run_capture(command);
+            Self::run_capture(command)
         }
 
         #[cfg(all(unix, not(target_os = "macos")))]
@@ -111,7 +111,7 @@ impl FileDialogService for CommandFileDialog {
             );
             let mut command = Command::new("osascript");
             command.args(["-e", script.as_str()]);
-            return Self::run_capture(command);
+            Self::run_capture(command)
         }
 
         #[cfg(windows)]
@@ -125,7 +125,7 @@ impl FileDialogService for CommandFileDialog {
             );
             let mut command = Command::new("powershell");
             command.args(["-NoProfile", "-NonInteractive", "-Command", script.as_str()]);
-            return Self::run_capture(command);
+            Self::run_capture(command)
         }
 
         #[cfg(all(unix, not(target_os = "macos")))]
