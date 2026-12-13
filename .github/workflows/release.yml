@@ -97,6 +97,7 @@ jobs:
           cp target/release/lumen-x dist/stage/lumen-x
           cp README.md dist/stage/README.md
           tar -czf "dist/Lumen-x-${VERSION}-macos-arm64.tar.gz" -C dist/stage lumen-x README.md
+          rm -rf dist/stage
           ls -lh dist
 
       - name: Upload macOS artifact
@@ -220,11 +221,20 @@ jobs:
           if [ "$PRERELEASE" = "true" ]; then
             ARGS+=(--prerelease)
           fi
+          ASSETS=()
+          for file in release-assets/*; do
+            [ -f "$file" ] || continue
+            ASSETS+=("$file")
+          done
+          if [ "${#ASSETS[@]}" -eq 0 ]; then
+            echo "::error::No release assets were downloaded."
+            exit 1
+          fi
           if gh release view "$TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release upload "$TAG" release-assets/* --clobber -R "$GITHUB_REPOSITORY"
+            gh release upload "$TAG" "${ASSETS[@]}" --clobber -R "$GITHUB_REPOSITORY"
             gh release edit "$TAG" --title "Lumen-x $TAG" --notes-file release-notes.md "${ARGS[@]}" -R "$GITHUB_REPOSITORY"
           else
-            gh release create "$TAG" release-assets/* \
+            gh release create "$TAG" "${ASSETS[@]}" \
               --target "$GITHUB_SHA" \
               --title "Lumen-x $TAG" \
               --notes-file release-notes.md \
